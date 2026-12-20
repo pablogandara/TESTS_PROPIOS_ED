@@ -78,6 +78,8 @@ class ImageData:
         self._version = 0
         self._p_uuids = []
         self._p_vals = []
+        self._p_uni = {}
+        self._p_bi = {}
         self._p_tri = {}
         self._p_non_none = []
         self._p_active = 0
@@ -103,11 +105,23 @@ class ImageData:
             return
         self._p_vals[pos] = prompt
         self._p_non_none.append(pos)
-        tri = self._p_tri
-        for i in range(len(prompt) - 2):
-            g = prompt[i:i + 3]
-            prev = tri.get(g)
-            tri[g] = bit if prev is None else (prev | bit)
+        uni = self._p_uni
+        for ch in set(prompt):
+            prev = uni.get(ch)
+            uni[ch] = bit if prev is None else (prev | bit)
+        n = len(prompt)
+        if n >= 2:
+            bi = self._p_bi
+            for i in range(n - 1):
+                g = prompt[i:i + 2]
+                prev = bi.get(g)
+                bi[g] = bit if prev is None else (prev | bit)
+        if n >= 3:
+            tri = self._p_tri
+            for i in range(n - 2):
+                g = prompt[i:i + 3]
+                prev = tri.get(g)
+                tri[g] = bit if prev is None else (prev | bit)
 
     def add_image(self, uuid: str, file: str) -> None:
         if not uuid or not isinstance(uuid, str) or not file or not isinstance(file, str):
@@ -159,6 +173,7 @@ class ImageData:
         if record is None:
             return
         was_loaded = record["loaded"]
+        old_prompt = record["prompt"]
         pos = record["pos"]
         fresh = self._empty_record(record["file"])
         fresh["pos"] = pos
@@ -178,7 +193,8 @@ class ImageData:
             fresh["loaded"] = True
             record.update(fresh)
             if was_loaded:
-                self._p_dirty = True
+                if old_prompt != "None":
+                    self._p_dirty = True
             else:
                 self._p_loaded_count += 1
                 self._index_prompt_record(pos, "None")
@@ -193,7 +209,8 @@ class ImageData:
         fresh["loaded"] = True
         record.update(fresh)
         if was_loaded:
-            self._p_dirty = True
+            if old_prompt != fresh["prompt"]:
+                self._p_dirty = True
         else:
             self._p_loaded_count += 1
             self._index_prompt_record(pos, fresh["prompt"])
