@@ -87,88 +87,95 @@ class RecommenderSystem:
     GRAPH_POOL = 280
     REFINE_ROUNDS = 2
 
-    TEXT_D_PROJ = 40
-    TEXT_NUM_CELLS = 128
-    TEXT_K = 15
-    TEXT_NPROBE = 14
-    TEXT_POOL = 120
-    TEXT_REFINE_ROUNDS = 1
+    TEXT_D_PROJ = 56
+    TEXT_NUM_CELLS = 160
+    TEXT_K = 20
+    TEXT_NPROBE = 20
+    TEXT_POOL = 160
+    TEXT_REFINE_ROUNDS = 2
 
     SPACE_WEIGHTS = {
-        "prompted": 0.60,
-        "text": 0.16,
-        "hybrid": 0.08,
-        "all": 0.16,
+        "text":     0.55,
+        "hybrid":   0.25,
+        "prompted": 0.15,
+        "all":      0.05,
     }
 
     # (espai, k, mode, dirigit?, pes relatiu dins l'espai)
     HYPOTHESES = (
-        # prompted (image_embedding sobre imatges amb prompt): dirigits k=8..30
-        ("prompted", 10, "euc",  True,  0.032),
-        ("prompted", 10, "cos",  True,  0.028),
-        ("prompted", 10, "hop",  True,  0.028),
-        ("prompted", 10, "cos2", True,  0.020),
-        ("prompted", 12, "euc",  True,  0.024),
-        ("prompted", 12, "cos",  True,  0.024),
-        ("prompted", 12, "hop",  True,  0.022),
-        ("prompted", 15, "hop",  True,  0.028),
-        ("prompted", 15, "cos",  True,  0.026),
-        ("prompted", 15, "euc",  True,  0.022),
-        ("prompted", 15, "cos2", True,  0.018),
-        ("prompted", 20, "hop",  True,  0.026),
-        ("prompted", 20, "cos",  True,  0.022),
-        ("prompted", 20, "euc",  True,  0.018),
-        ("prompted", 20, "cos2", True,  0.014),
-        ("prompted", 25, "hop",  True,  0.022),
-        ("prompted", 25, "cos",  True,  0.014),
-        ("prompted", 30, "hop",  True,  0.022),
-        ("prompted", 30, "cos",  True,  0.014),
-        ("prompted", 8,  "hop",  True,  0.012),
-        ("prompted", 8,  "cos",  True,  0.012),
-        # prompted: no dirigits k=4..7
-        ("prompted", 4,  "hop",  False, 0.012),
-        ("prompted", 4,  "euc",  False, 0.012),
-        ("prompted", 5,  "hop",  False, 0.014),
-        ("prompted", 5,  "cos",  False, 0.016),
-        ("prompted", 5,  "euc",  False, 0.014),
-        ("prompted", 6,  "hop",  False, 0.014),
-        ("prompted", 6,  "cos",  False, 0.014),
-        ("prompted", 7,  "hop",  False, 0.014),
-        ("prompted", 7,  "cos",  False, 0.012),
-        # prompted: no dirigits k=8..20
-        ("prompted", 8,  "hop",  False, 0.016),
-        ("prompted", 8,  "cos",  False, 0.016),
-        ("prompted", 10, "hop",  False, 0.022),
-        ("prompted", 10, "cos",  False, 0.022),
-        ("prompted", 10, "euc",  False, 0.018),
-        ("prompted", 10, "cos2", False, 0.014),
-        ("prompted", 12, "hop",  False, 0.016),
-        ("prompted", 12, "cos",  False, 0.016),
-        ("prompted", 15, "hop",  False, 0.016),
-        ("prompted", 15, "cos",  False, 0.014),
-        ("prompted", 20, "hop",  False, 0.012),
         # text (text_embedding sobre imatges amb prompt)
-        ("text",     10, "hop",  False, 0.024),
-        ("text",     10, "cos",  False, 0.024),
-        ("text",     10, "hop",  True,  0.020),
-        ("text",     10, "cos",  True,  0.020),
-        ("text",     15, "hop",  False, 0.020),
-        ("text",     15, "cos",  False, 0.018),
-        ("text",     15, "hop",  True,  0.018),
-        ("text",     15, "cos",  True,  0.016),
+        ("text",     5,  "hop",  False, 0.016),
+        ("text",     5,  "cos",  False, 0.016),
+        ("text",     6,  "hop",  False, 0.016),
+        ("text",     7,  "hop",  False, 0.018),
+        ("text",     7,  "cos",  False, 0.018),
+        ("text",     8,  "hop",  False, 0.022),
+        ("text",     8,  "cos",  False, 0.022),
+        ("text",     8,  "euc",  False, 0.018),
+        ("text",     10, "hop",  False, 0.034),
+        ("text",     10, "cos",  False, 0.034),
+        ("text",     10, "euc",  False, 0.026),
+        ("text",     10, "cos2", False, 0.020),
+        ("text",     12, "hop",  False, 0.026),
+        ("text",     12, "cos",  False, 0.026),
+        ("text",     15, "hop",  False, 0.030),
+        ("text",     15, "cos",  False, 0.028),
+        ("text",     15, "euc",  False, 0.022),
+        ("text",     15, "cos2", False, 0.018),
+        ("text",     20, "hop",  False, 0.024),
+        ("text",     20, "cos",  False, 0.022),
+        ("text",     8,  "hop",  True,  0.016),
+        ("text",     8,  "cos",  True,  0.016),
+        ("text",     10, "hop",  True,  0.030),
+        ("text",     10, "cos",  True,  0.030),
+        ("text",     10, "euc",  True,  0.024),
+        ("text",     10, "cos2", True,  0.018),
+        ("text",     12, "hop",  True,  0.022),
+        ("text",     12, "cos",  True,  0.022),
+        ("text",     15, "hop",  True,  0.026),
+        ("text",     15, "cos",  True,  0.024),
+        ("text",     15, "euc",  True,  0.020),
+        ("text",     20, "hop",  True,  0.020),
+        ("text",     20, "cos",  True,  0.018),
         # hybrid (imatge + text normalitzats)
-        ("hybrid",   10, "hop",  False, 0.024),
-        ("hybrid",   10, "cos",  False, 0.022),
-        ("hybrid",   10, "cos",  True,  0.018),
-        ("hybrid",   15, "cos",  True,  0.016),
+        ("hybrid",   6,  "hop",  False, 0.018),
+        ("hybrid",   8,  "hop",  False, 0.022),
+        ("hybrid",   8,  "cos",  False, 0.022),
+        ("hybrid",   10, "hop",  False, 0.032),
+        ("hybrid",   10, "cos",  False, 0.032),
+        ("hybrid",   10, "euc",  False, 0.024),
+        ("hybrid",   12, "cos",  False, 0.022),
+        ("hybrid",   15, "hop",  False, 0.026),
+        ("hybrid",   15, "cos",  False, 0.026),
+        ("hybrid",   20, "hop",  False, 0.018),
+        ("hybrid",   10, "hop",  True,  0.026),
+        ("hybrid",   10, "cos",  True,  0.028),
+        ("hybrid",   10, "euc",  True,  0.022),
+        ("hybrid",   15, "hop",  True,  0.022),
+        ("hybrid",   15, "cos",  True,  0.024),
+        ("hybrid",   20, "cos",  True,  0.016),
+        # prompted (image_embedding sobre imatges amb prompt): no dirigits + cos2 + dirigits base
+        ("prompted", 8,  "hop",  False, 0.018),
+        ("prompted", 8,  "cos",  False, 0.018),
+        ("prompted", 10, "hop",  False, 0.028),
+        ("prompted", 10, "cos",  False, 0.028),
+        ("prompted", 10, "euc",  False, 0.022),
+        ("prompted", 10, "cos2", False, 0.020),
+        ("prompted", 12, "hop",  False, 0.022),
+        ("prompted", 15, "hop",  False, 0.024),
+        ("prompted", 15, "cos",  False, 0.020),
+        ("prompted", 20, "hop",  False, 0.018),
+        ("prompted", 10, "hop",  True,  0.020),
+        ("prompted", 10, "cos",  True,  0.020),
+        ("prompted", 10, "cos2", True,  0.020),
+        ("prompted", 15, "hop",  True,  0.020),
+        ("prompted", 15, "cos2", True,  0.018),
         # all (image_embedding sobre totes les imatges)
         ("all",      10, "hop",  True,  0.026),
         ("all",      10, "cos",  True,  0.024),
-        ("all",      10, "euc",  True,  0.020),
         ("all",      10, "hop",  False, 0.026),
         ("all",      10, "cos",  False, 0.022),
         ("all",      15, "hop",  True,  0.022),
-        ("all",      15, "cos",  True,  0.020),
     )
 
     TIE_SAMPLES = 5
@@ -326,7 +333,7 @@ class RecommenderSystem:
             self._build_graphs()
 
             if any(u is not None for u in text_unit):
-                t_space = self._build_space(text_unit, 23456, 65432, self.TEXT_D_PROJ, self.TEXT_NUM_CELLS, 2)
+                t_space = self._build_space(text_unit, 23456, 65432, self.TEXT_D_PROJ, self.TEXT_NUM_CELLS, 3)
                 t_space["present_set"] = set(t_space["present"])
                 self._build_knn_space(t_space, self.TEXT_K, self.TEXT_NPROBE, self.TEXT_POOL, self.TEXT_REFINE_ROUNDS)
                 t_space["unit"] = None
@@ -339,12 +346,14 @@ class RecommenderSystem:
             if h_present:
                 h_set = set(h_present)
                 h_space = {
+                    "unit": hybrid_unit,
                     "present": h_present,
                     "present_set": h_set,
                     "neighbors": {},
                     "sims": {},
                 }
                 self._build_hybrid_graph(h_space, hybrid_unit)
+                h_space["unit"] = None
                 self.spaces["hybrid"] = h_space
 
             del text_unit
@@ -578,6 +587,11 @@ class RecommenderSystem:
         for pos in h_space["present"]:
             cands = {c for c in p_nbrs.get(pos, ()) if c in h_set}
             cands.update(c for c in t_nbrs.get(pos, ()) if c in h_set)
+            if len(cands) < 2 * k:
+                for other in p_nbrs.get(pos, ())[:10]:
+                    for c in p_nbrs.get(other, ()):
+                        if c in h_set:
+                            cands.add(c)
             cands.discard(pos)
             if len(cands) < k:
                 for c in h_space["present"]:
@@ -591,6 +605,7 @@ class RecommenderSystem:
                 scored.sort(reverse=True)
             h_space["neighbors"][pos] = [c for _, c in scored]
             h_space["sims"][pos] = [s for s, _ in scored]
+        self._refine_space(h_space, k, 8, 1)
 
     def find_similar_images(self, query_uuid: str, k: int = 10) -> Gallery:
         gallery = Gallery()
