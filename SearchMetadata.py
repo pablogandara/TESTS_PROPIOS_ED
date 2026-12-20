@@ -10,10 +10,8 @@ class SearchMetadata:
     def __init__(self, image_data):
         self._image_data = image_data
         self._field_index = {}
-        raw = getattr(image_data, "_images", None)
-        if raw and getattr(image_data, "_version", None) is not None:
-            if all(rec.get("loaded") for rec in raw.values()):
-                self._build_field_index("prompt")
+        self._p_qcache = {}
+        self._p_qcache_ver = -1
 
     def _build_field_index(self, field: str):
         data = self._image_data
@@ -41,6 +39,81 @@ class SearchMetadata:
         if cached is not None and cached[0] == version and cached[1] == len(data):
             return cached
         return self._build_field_index(field)
+
+    def _search_prompt_fast(self, sub: str):
+        data = self._image_data
+        if (
+            data is None
+            or getattr(data, "_p_dirty", True)
+            or getattr(data, "_p_loaded_count", -1) != len(data)
+        ):
+            return None
+
+        ver = data._version
+        if self._p_qcache_ver != ver:
+            self._p_qcache.clear()
+            self._p_qcache_ver = ver
+
+        cached = self._p_qcache.get(sub)
+        if cached is not None:
+            return list(cached)
+
+        if sub == "":
+            res = data.uuids()
+            self._p_qcache[sub] = res
+            return list(res)
+
+        uuids = data._p_uuids
+        vals = data._p_vals
+        active = data._p_active
+        none_mask = data._p_none_mask
+        n_sub = len(sub)
+        exact_mask = 0
+
+        if n_sub >= 3:
+            tri = data._p_tri
+            m = None
+            for i in range(0, n_sub - 2, 2):
+                bm = tri.get(sub[i:i + 3])
+                if not bm:
+                    m = 0
+                    break
+                m = bm if m is None else (m & bm)
+                if not m:
+                    break
+            if m:
+                bm = tri.get(sub[-3:])
+                m = (m & bm) if bm else 0
+            if m:
+                m &= active
+            if m:
+                if n_sub == 3:
+                    exact_mask = m
+                else:
+                    cur = m
+                    while cur:
+                        lsb = cur & -cur
+                        pos = lsb.bit_length() - 1
+                        cur ^= lsb
+                        if sub in vals[pos]:
+                            exact_mask |= lsb
+        else:
+            for pos in data._p_non_none:
+                if ((active >> pos) & 1) and (sub in vals[pos]):
+                    exact_mask |= (1 << pos)
+
+        if sub in "None":
+            exact_mask |= (none_mask & active)
+
+        res = []
+        cur = exact_mask
+        while cur:
+            lsb = cur & -cur
+            res.append(uuids[lsb.bit_length() - 1])
+            cur ^= lsb
+
+        self._p_qcache[sub] = res
+        return list(res)
 
     def _search(self, field: str, sub: str) -> list:
         if not isinstance(sub, str) or self._image_data is None:
@@ -84,6 +157,11 @@ class SearchMetadata:
             return []
 
     def prompt(self, sub: str) -> list:
+        if not isinstance(sub, str) or self._image_data is None:
+            return []
+        fast = self._search_prompt_fast(sub)
+        if fast is not None:
+            return fast
         return self._search("prompt", sub)
 
     def model(self, sub: str) -> list:
