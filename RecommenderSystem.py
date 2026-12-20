@@ -87,95 +87,67 @@ class RecommenderSystem:
     GRAPH_POOL = 280
     REFINE_ROUNDS = 2
 
-    TEXT_D_PROJ = 56
-    TEXT_NUM_CELLS = 160
-    TEXT_K = 20
-    TEXT_NPROBE = 20
-    TEXT_POOL = 160
-    TEXT_REFINE_ROUNDS = 2
-
-    SPACE_WEIGHTS = {
-        "text":     0.55,
-        "hybrid":   0.25,
-        "prompted": 0.15,
-        "all":      0.05,
+    GROUP_WEIGHTS = {
+        "prompted_new": 0.42,
+        "all":          0.38,
+        "prompted_old": 0.20,
     }
 
-    # (espai, k, mode, dirigit?, pes relatiu dins l'espai)
+    # (grup, espai, k, mode, dirigit?, pes relatiu dins el grup)
     HYPOTHESES = (
-        # text (text_embedding sobre imatges amb prompt)
-        ("text",     5,  "hop",  False, 0.016),
-        ("text",     5,  "cos",  False, 0.016),
-        ("text",     6,  "hop",  False, 0.016),
-        ("text",     7,  "hop",  False, 0.018),
-        ("text",     7,  "cos",  False, 0.018),
-        ("text",     8,  "hop",  False, 0.022),
-        ("text",     8,  "cos",  False, 0.022),
-        ("text",     8,  "euc",  False, 0.018),
-        ("text",     10, "hop",  False, 0.034),
-        ("text",     10, "cos",  False, 0.034),
-        ("text",     10, "euc",  False, 0.026),
-        ("text",     10, "cos2", False, 0.020),
-        ("text",     12, "hop",  False, 0.026),
-        ("text",     12, "cos",  False, 0.026),
-        ("text",     15, "hop",  False, 0.030),
-        ("text",     15, "cos",  False, 0.028),
-        ("text",     15, "euc",  False, 0.022),
-        ("text",     15, "cos2", False, 0.018),
-        ("text",     20, "hop",  False, 0.024),
-        ("text",     20, "cos",  False, 0.022),
-        ("text",     8,  "hop",  True,  0.016),
-        ("text",     8,  "cos",  True,  0.016),
-        ("text",     10, "hop",  True,  0.030),
-        ("text",     10, "cos",  True,  0.030),
-        ("text",     10, "euc",  True,  0.024),
-        ("text",     10, "cos2", True,  0.018),
-        ("text",     12, "hop",  True,  0.022),
-        ("text",     12, "cos",  True,  0.022),
-        ("text",     15, "hop",  True,  0.026),
-        ("text",     15, "cos",  True,  0.024),
-        ("text",     15, "euc",  True,  0.020),
-        ("text",     20, "hop",  True,  0.020),
-        ("text",     20, "cos",  True,  0.018),
-        # hybrid (imatge + text normalitzats)
-        ("hybrid",   6,  "hop",  False, 0.018),
-        ("hybrid",   8,  "hop",  False, 0.022),
-        ("hybrid",   8,  "cos",  False, 0.022),
-        ("hybrid",   10, "hop",  False, 0.032),
-        ("hybrid",   10, "cos",  False, 0.032),
-        ("hybrid",   10, "euc",  False, 0.024),
-        ("hybrid",   12, "cos",  False, 0.022),
-        ("hybrid",   15, "hop",  False, 0.026),
-        ("hybrid",   15, "cos",  False, 0.026),
-        ("hybrid",   20, "hop",  False, 0.018),
-        ("hybrid",   10, "hop",  True,  0.026),
-        ("hybrid",   10, "cos",  True,  0.028),
-        ("hybrid",   10, "euc",  True,  0.022),
-        ("hybrid",   15, "hop",  True,  0.022),
-        ("hybrid",   15, "cos",  True,  0.024),
-        ("hybrid",   20, "cos",  True,  0.016),
-        # prompted (image_embedding sobre imatges amb prompt): no dirigits + cos2 + dirigits base
-        ("prompted", 8,  "hop",  False, 0.018),
-        ("prompted", 8,  "cos",  False, 0.018),
-        ("prompted", 10, "hop",  False, 0.028),
-        ("prompted", 10, "cos",  False, 0.028),
-        ("prompted", 10, "euc",  False, 0.022),
-        ("prompted", 10, "cos2", False, 0.020),
-        ("prompted", 12, "hop",  False, 0.022),
-        ("prompted", 15, "hop",  False, 0.024),
-        ("prompted", 15, "cos",  False, 0.020),
-        ("prompted", 20, "hop",  False, 0.018),
-        ("prompted", 10, "hop",  True,  0.020),
-        ("prompted", 10, "cos",  True,  0.020),
-        ("prompted", 10, "cos2", True,  0.020),
-        ("prompted", 15, "hop",  True,  0.020),
-        ("prompted", 15, "cos2", True,  0.018),
-        # all (image_embedding sobre totes les imatges)
-        ("all",      10, "hop",  True,  0.026),
-        ("all",      10, "cos",  True,  0.024),
-        ("all",      10, "hop",  False, 0.026),
-        ("all",      10, "cos",  False, 0.022),
-        ("all",      15, "hop",  True,  0.022),
+        # prompted_new: no dirigits k=8..20 i pes quadràtic cos2 sobre imatges amb prompt
+        ("prompted_new", "prompted", 8,  "hop",  False, 0.018),
+        ("prompted_new", "prompted", 8,  "cos",  False, 0.018),
+        ("prompted_new", "prompted", 8,  "euc",  False, 0.014),
+        ("prompted_new", "prompted", 10, "hop",  False, 0.028),
+        ("prompted_new", "prompted", 10, "cos",  False, 0.028),
+        ("prompted_new", "prompted", 10, "euc",  False, 0.022),
+        ("prompted_new", "prompted", 10, "cos2", False, 0.024),
+        ("prompted_new", "prompted", 12, "hop",  False, 0.022),
+        ("prompted_new", "prompted", 12, "cos",  False, 0.022),
+        ("prompted_new", "prompted", 12, "cos2", False, 0.018),
+        ("prompted_new", "prompted", 15, "hop",  False, 0.024),
+        ("prompted_new", "prompted", 15, "cos",  False, 0.022),
+        ("prompted_new", "prompted", 15, "cos2", False, 0.018),
+        ("prompted_new", "prompted", 20, "hop",  False, 0.018),
+        ("prompted_new", "prompted", 20, "cos2", False, 0.016),
+        ("prompted_new", "prompted", 10, "cos2", True,  0.026),
+        ("prompted_new", "prompted", 15, "cos2", True,  0.024),
+        ("prompted_new", "prompted", 20, "cos2", True,  0.020),
+        # all: graf sobre les 10.000 imatges (image_embedding)
+        ("all",          "all",      6,  "hop",  False, 0.014),
+        ("all",          "all",      8,  "hop",  False, 0.018),
+        ("all",          "all",      8,  "cos",  False, 0.016),
+        ("all",          "all",      10, "hop",  False, 0.028),
+        ("all",          "all",      10, "cos",  False, 0.026),
+        ("all",          "all",      10, "euc",  False, 0.020),
+        ("all",          "all",      10, "cos2", False, 0.020),
+        ("all",          "all",      12, "hop",  False, 0.020),
+        ("all",          "all",      15, "hop",  False, 0.022),
+        ("all",          "all",      15, "cos",  False, 0.020),
+        ("all",          "all",      20, "hop",  False, 0.016),
+        ("all",          "all",      10, "hop",  True,  0.026),
+        ("all",          "all",      10, "cos",  True,  0.024),
+        ("all",          "all",      10, "euc",  True,  0.018),
+        ("all",          "all",      10, "cos2", True,  0.018),
+        ("all",          "all",      15, "hop",  True,  0.022),
+        ("all",          "all",      15, "cos",  True,  0.020),
+        ("all",          "all",      20, "hop",  True,  0.018),
+        # prompted_old: família original (dirigits k=10..30 i no dirigits k=5..7)
+        ("prompted_old", "prompted", 10, "euc",  True,  0.026),
+        ("prompted_old", "prompted", 10, "cos",  True,  0.024),
+        ("prompted_old", "prompted", 10, "hop",  True,  0.024),
+        ("prompted_old", "prompted", 12, "euc",  True,  0.020),
+        ("prompted_old", "prompted", 12, "cos",  True,  0.020),
+        ("prompted_old", "prompted", 15, "hop",  True,  0.024),
+        ("prompted_old", "prompted", 15, "cos",  True,  0.022),
+        ("prompted_old", "prompted", 20, "hop",  True,  0.022),
+        ("prompted_old", "prompted", 25, "hop",  True,  0.018),
+        ("prompted_old", "prompted", 30, "hop",  True,  0.018),
+        ("prompted_old", "prompted", 5,  "hop",  False, 0.014),
+        ("prompted_old", "prompted", 5,  "cos",  False, 0.016),
+        ("prompted_old", "prompted", 6,  "hop",  False, 0.014),
+        ("prompted_old", "prompted", 7,  "hop",  False, 0.014),
     )
 
     TIE_SAMPLES = 5
@@ -227,20 +199,23 @@ class RecommenderSystem:
         group_sums = {}
         present_specs = []
         for spec in self.HYPOTHESES:
-            sp_name, k, mode, directed, w = spec
+            grp, sp_name, k, mode, directed, w = spec
+            gw = self.GROUP_WEIGHTS.get(grp, 0.0)
+            if gw <= 0.0:
+                continue
             sp = self._space_obj(sp_name)
             if sp and sp["present"]:
                 present_specs.append(spec)
-                group_sums[sp_name] = group_sums.get(sp_name, 0.0) + w
+                group_sums[grp] = group_sums.get(grp, 0.0) + w
         if not present_specs:
             return []
-        total_group = sum(self.SPACE_WEIGHTS.get(sn, 0.0) for sn in group_sums)
+        total_group = sum(self.GROUP_WEIGHTS.get(grp, 0.0) for grp in group_sums)
         if total_group <= 0.0:
             total_group = float(len(group_sums))
         result = []
-        for sp_name, k, mode, directed, w in present_specs:
-            gw = self.SPACE_WEIGHTS.get(sp_name, 1.0) / total_group
-            result.append((sp_name, k, mode, directed, gw * (w / group_sums[sp_name])))
+        for grp, sp_name, k, mode, directed, w in present_specs:
+            gw = self.GROUP_WEIGHTS[grp] / total_group
+            result.append((sp_name, k, mode, directed, gw * (w / group_sums[grp])))
         return result
 
     def _prepare(self):
@@ -282,8 +257,6 @@ class RecommenderSystem:
         self.names = []
         self.index = {}
         image_unit = []
-        text_unit = []
-        hybrid_unit = []
         has_text = []
         sqrt = math.sqrt
         for key in data:
@@ -295,28 +268,13 @@ class RecommenderSystem:
             if norm == 0:
                 continue
             inv_norm = 1.0 / norm
-            u_img = [x * inv_norm for x in vec]
             name = key[:-4] if key.lower().endswith(".png") else key
             pos = len(self.names)
             self.index[key] = pos
             self.index[name] = pos
             self.names.append(name)
-            image_unit.append(u_img)
-
-            tvec = record.get("text_embedding")
-            u_txt = None
-            if tvec:
-                tn = sqrt(sum(map(mul, tvec, tvec)))
-                if tn > 0:
-                    u_txt = [x / tn for x in tvec]
-            has_text.append(u_txt is not None)
-            text_unit.append(u_txt)
-            if u_txt is not None and len(u_txt) == len(u_img):
-                comb = [0.5 * a + 0.5 * b for a, b in zip(u_img, u_txt)]
-                cn = sqrt(sum(map(mul, comb, comb)))
-                hybrid_unit.append([x / cn for x in comb] if cn > 0 else None)
-            else:
-                hybrid_unit.append(None)
+            image_unit.append([x * inv_norm for x in vec])
+            has_text.append(bool(record.get("text_embedding")))
 
         self.vectors = {}
         self.spaces = {}
@@ -331,33 +289,6 @@ class RecommenderSystem:
             p_space["present_set"] = set(p_space["present"])
             self.spaces["prompted"] = p_space
             self._build_graphs()
-
-            if any(u is not None for u in text_unit):
-                t_space = self._build_space(text_unit, 23456, 65432, self.TEXT_D_PROJ, self.TEXT_NUM_CELLS, 3)
-                t_space["present_set"] = set(t_space["present"])
-                self._build_knn_space(t_space, self.TEXT_K, self.TEXT_NPROBE, self.TEXT_POOL, self.TEXT_REFINE_ROUNDS)
-                t_space["unit"] = None
-                t_space["small"] = None
-                t_space["centers"] = None
-                t_space["cells"] = None
-                self.spaces["text"] = t_space
-
-            h_present = [i for i, u in enumerate(hybrid_unit) if u is not None]
-            if h_present:
-                h_set = set(h_present)
-                h_space = {
-                    "unit": hybrid_unit,
-                    "present": h_present,
-                    "present_set": h_set,
-                    "neighbors": {},
-                    "sims": {},
-                }
-                self._build_hybrid_graph(h_space, hybrid_unit)
-                h_space["unit"] = None
-                self.spaces["hybrid"] = h_space
-
-            del text_unit
-            del hybrid_unit
 
         self.ready = True
         self._init_scratch()
@@ -536,14 +467,6 @@ class RecommenderSystem:
             space["neighbors"] = new_neighbors
             space["sims"] = new_sims
 
-    def _build_knn_space(self, space, k, nprobe, pool, rounds):
-        for pos in space["present"]:
-            best = self._nearest(space, pos, k, nprobe, pool)
-            space["neighbors"][pos] = [other for _, other in best]
-            space["sims"][pos] = [score for score, _ in best]
-        if rounds > 0:
-            self._refine_space(space, k, min(8, k), rounds)
-
     def _build_graphs(self):
         img = self.spaces["image"]
         for pos in img["present"]:
@@ -577,35 +500,6 @@ class RecommenderSystem:
             prompted["neighbors"][pos] = [c for _, c in scored]
             prompted["sims"][pos] = [s for s, _ in scored]
         self._refine_space(prompted, self.GRAPH_K, 10, self.REFINE_ROUNDS)
-
-    def _build_hybrid_graph(self, h_space, hybrid_unit):
-        h_set = h_space["present_set"]
-        p_nbrs = self.spaces["prompted"]["neighbors"]
-        t_nbrs = self.spaces.get("text", {}).get("neighbors", {})
-        k = self.TEXT_K
-        nlargest = heapq.nlargest
-        for pos in h_space["present"]:
-            cands = {c for c in p_nbrs.get(pos, ()) if c in h_set}
-            cands.update(c for c in t_nbrs.get(pos, ()) if c in h_set)
-            if len(cands) < 2 * k:
-                for other in p_nbrs.get(pos, ())[:10]:
-                    for c in p_nbrs.get(other, ()):
-                        if c in h_set:
-                            cands.add(c)
-            cands.discard(pos)
-            if len(cands) < k:
-                for c in h_space["present"]:
-                    if c != pos:
-                        cands.add(c)
-            mine = hybrid_unit[pos]
-            if len(cands) > k:
-                scored = nlargest(k, ((sum(map(mul, mine, hybrid_unit[c])), c) for c in cands))
-            else:
-                scored = [(sum(map(mul, mine, hybrid_unit[c])), c) for c in cands]
-                scored.sort(reverse=True)
-            h_space["neighbors"][pos] = [c for _, c in scored]
-            h_space["sims"][pos] = [s for s, _ in scored]
-        self._refine_space(h_space, k, 8, 1)
 
     def find_similar_images(self, query_uuid: str, k: int = 10) -> Gallery:
         gallery = Gallery()
