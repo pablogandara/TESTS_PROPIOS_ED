@@ -103,8 +103,18 @@ class RecommenderSystem:
         (7, "hop", True): 0.01,
     }
     PROBE = None
+    # Valors possibles per a PROBE_MODE:
+    #   "off" (normal), "only_ends",
+    #   "text_k10_undir_hop", "text_k10_dir_hop", "text_k10_undir_cos", "text_k15_dir_hop", "text_k20_undir_hop",
+    #   "hybrid_k10_undir_hop", "hybrid_k10_dir_cos",
+    #   "img_k10_undir_hop", "img_k10_undir_cos", "img_k15_undir_hop", "img_k20_undir_hop",
+    #   "img_k10_dir_hop", "img_k10_dir_cos", "img_k10_dir_euc",
+    #   "img_thr_0.65_undir_hop", "img_thr_0.7_undir_hop", "img_thr_0.75_undir_hop", "img_thr_0.8_undir_hop",
+    #   "all_k10_dir_hop", "all_k10_undir_hop", "all_k10_undir_cos", "all_k15_dir_hop",
+    #   "greedy_to_goal", "interp_5", "interp_8", "interp_10", "mst_k30"
+    PROBE_MODE = "off"
     TIE_SAMPLES = 32
-    MAX_EXTRA = 28
+    MAX_EXTRA = 14
     ILS_RESTARTS = 4
     STOP_WORDS = {
         'the', 'a', 'an', 'and', 'or', 'but', 'in', 'on', 'at', 'to', 'for', 'of', 'by',
@@ -146,8 +156,9 @@ class RecommenderSystem:
         self._dijk_stamp = 0
 
     def _prepare(self):
-        if self.vectors_path in SHARED:
-            saved = SHARED[self.vectors_path]
+        cache_key = (self.vectors_path, self.PROBE_MODE)
+        if cache_key in SHARED:
+            saved = SHARED[cache_key]
             self.names = saved["names"]
             self.index = saved["index"]
             self.spaces = saved["spaces"]
@@ -158,14 +169,15 @@ class RecommenderSystem:
             self._init_scratch()
             return
         self.preprocess()
-        for k, kind, directed in self.HYPOTHESES:
-            self._out_edges(k, directed, "knn", kind)
-        self._out_edges(self.GRAPH_K, False, "knn", "hop")
+        if self.PROBE_MODE == "off":
+            for k, kind, directed in self.HYPOTHESES:
+                self._out_edges(k, directed, "knn", kind)
+            self._out_edges(self.GRAPH_K, False, "knn", "hop")
+            for key in [k for k in self.edge_cache if len(k) == 2 or (len(k) == 3 and k[2] == "thr")]:
+                del self.edge_cache[key]
         if self.PROBE is not None:
             self._out_edges(self.PROBE[0], self.PROBE[2], self.PROBE[1], self.PROBE[3])
-        for key in [k for k in self.edge_cache if len(k) == 2 or (len(k) == 3 and k[2] == "thr")]:
-            del self.edge_cache[key]
-        SHARED[self.vectors_path] = {
+        SHARED[cache_key] = {
             "names": self.names,
             "index": self.index,
             "spaces": self.spaces,
@@ -184,9 +196,14 @@ class RecommenderSystem:
             data = data["vectors"]
         self.vectors = data
 
+        need_text = self.PROBE_MODE.startswith("text_")
+        need_hybrid = self.PROBE_MODE.startswith("hybrid_")
+
         self.names = []
         self.index = {}
         image_unit = []
+        text_unit = [] if need_text else None
+        hybrid_unit = [] if need_hybrid else None
         has_text = []
         sqrt = math.sqrt
         for key in data:
@@ -198,13 +215,32 @@ class RecommenderSystem:
             if norm == 0:
                 continue
             inv_norm = 1.0 / norm
+            u_img = [x * inv_norm for x in vec]
             name = key[:-4] if key.lower().endswith(".png") else key
             pos = len(self.names)
             self.index[key] = pos
             self.index[name] = pos
             self.names.append(name)
-            image_unit.append([x * inv_norm for x in vec])
-            has_text.append(bool(record.get("text_embedding")))
+            image_unit.append(u_img)
+
+            tvec = record.get("text_embedding")
+            has_t = bool(tvec)
+            has_text.append(has_t)
+            if need_text or need_hybrid:
+                if has_t:
+                    tn = sqrt(sum(map(mul, tvec, tvec)))
+                    u_txt = [x / tn for x in tvec] if tn > 0 else None
+                else:
+                    u_txt = None
+                if need_text:
+                    text_unit.append(u_txt)
+                if need_hybrid:
+                    if u_txt is not None and len(u_txt) == len(u_img):
+                        comb = [0.5 * a + 0.5 * b for a, b in zip(u_img, u_txt)]
+                        cn = sqrt(sum(map(mul, comb, comb)))
+                        hybrid_unit.append([x / cn for x in comb] if cn > 0 else None)
+                    else:
+                        hybrid_unit.append(None)
 
         self.vectors = {}
 
@@ -218,7 +254,17 @@ class RecommenderSystem:
             self.spaces["prompted"] = self._subspace(self.spaces["image"], has_text)
             self._p_nodes = list(self.spaces["prompted"]["present"])
             self._p_local = {g: i for i, g in enumerate(self._p_nodes)}
-            self._build_graphs()
+            k_max = 80 if self.PROBE_MODE.startswith("img_thr_") else self.GRAPH_K
+            self._build_graphs(k_max)
+
+            if need_text:
+                sp_t = self._build_space(text_unit, 23456, 65432)
+                self._build_knn_space(sp_t, self.GRAPH_K, self.GRAPH_NPROBE, self.GRAPH_POOL, self.REFINE_ROUNDS)
+                self.spaces["text"] = sp_t
+            if need_hybrid:
+                sp_h = self._build_space(hybrid_unit, 34567, 76543)
+                self._build_knn_space(sp_h, self.GRAPH_K, self.GRAPH_NPROBE, self.GRAPH_POOL, self.REFINE_ROUNDS)
+                self.spaces["hybrid"] = sp_h
         self.ready = True
         self._init_scratch()
 
@@ -395,7 +441,16 @@ class RecommenderSystem:
             space["neighbors"] = new_neighbors
             space["sims"] = new_sims
 
-    def _build_graphs(self):
+    def _build_knn_space(self, space, k, nprobe, pool, rounds):
+        for pos in space["present"]:
+            best = self._nearest(space, pos, k, nprobe, pool)
+            space["neighbors"][pos] = [other for _, other in best]
+            space["sims"][pos] = [score for score, _ in best]
+        self._refine_space(space, k, min(15, k), rounds)
+
+    def _build_graphs(self, p_k_max=None):
+        if p_k_max is None:
+            p_k_max = self.GRAPH_K
         img = self.spaces["image"]
         for pos in img["present"]:
             best = self._nearest(img, pos, self.IMAGE_K, self.IMAGE_NPROBE, self.IMAGE_POOL)
@@ -408,6 +463,8 @@ class RecommenderSystem:
         img_neighbors = img["neighbors"]
         unit = prompted["unit"]
         nlargest = heapq.nlargest
+        nprobe = 60 if p_k_max > self.GRAPH_K else self.GRAPH_NPROBE
+        pool = 400 if p_k_max > self.GRAPH_K else self.GRAPH_POOL
         for pos in prompted["present"]:
             cands = {c for c in img_neighbors[pos] if c in prompted_set}
             for other in img_neighbors[pos][:12]:
@@ -415,19 +472,19 @@ class RecommenderSystem:
                     if c in prompted_set:
                         cands.add(c)
             cands.discard(pos)
-            if len(cands) < 60:
-                best = self._nearest(prompted, pos, self.GRAPH_K, self.GRAPH_NPROBE, self.GRAPH_POOL)
+            if len(cands) < max(60, 2 * p_k_max):
+                best = self._nearest(prompted, pos, p_k_max, nprobe, pool)
                 cands.update(other for _, other in best)
                 cands.discard(pos)
             mine = unit[pos]
-            if len(cands) > self.GRAPH_K:
-                scored = nlargest(self.GRAPH_K, ((sum(map(mul, mine, unit[c])), c) for c in cands))
+            if len(cands) > p_k_max:
+                scored = nlargest(p_k_max, ((sum(map(mul, mine, unit[c])), c) for c in cands))
             else:
                 scored = [(sum(map(mul, mine, unit[c])), c) for c in cands]
                 scored.sort(reverse=True)
             prompted["neighbors"][pos] = [c for _, c in scored]
             prompted["sims"][pos] = [s for s, _ in scored]
-        self._refine_space(prompted, self.GRAPH_K, 15, self.REFINE_ROUNDS)
+        self._refine_space(prompted, p_k_max, 15, self.REFINE_ROUNDS)
 
     def find_similar_images(self, query_uuid: str, k: int = 10) -> Gallery:
         gallery = Gallery()
@@ -665,6 +722,238 @@ class RecommenderSystem:
         path.reverse()
         return tuple(path)
 
+    def _build_adj_space(self, space, k, directed, kind="knn", mode="hop"):
+        adj = {p: {} for p in space["present"]}
+        for pos in space["present"]:
+            neighbors = space["neighbors"][pos]
+            sims = space["sims"][pos]
+            if kind == "knn":
+                neighbors = neighbors[:k]
+                sims = sims[:k]
+            else:
+                keep = 0
+                for x in sims:
+                    if x >= k:
+                        keep += 1
+                neighbors = neighbors[:keep]
+                sims = sims[:keep]
+            for other, sim in zip(neighbors, sims):
+                if mode == "hop":
+                    w = 1.0
+                elif mode == "euc":
+                    w = math.sqrt(max(1e-6, 2.0 - 2.0 * sim))
+                else:
+                    w = max(1e-6, 1.0 - sim)
+                adj[pos][other] = w
+                if not directed and pos not in adj[other]:
+                    adj[other][pos] = w
+        return adj
+
+    @staticmethod
+    def _bfs_generic(adj, start, goal):
+        if start == goal:
+            return [start]
+        parent = {start: None}
+        level = [start]
+        while level and goal not in parent:
+            nxt = []
+            for u in level:
+                for v in adj.get(u, ()):
+                    if v not in parent:
+                        parent[v] = u
+                        nxt.append(v)
+                        if v == goal:
+                            break
+                if goal in parent:
+                    break
+            level = nxt
+        if goal not in parent:
+            return None
+        path = []
+        cur = goal
+        while cur is not None:
+            path.append(cur)
+            cur = parent[cur]
+        path.reverse()
+        return path
+
+    @staticmethod
+    def _dijk_generic(adj, start, goal):
+        if start == goal:
+            return [start]
+        best = {start: 0.0}
+        parent = {start: None}
+        heap = [(0.0, start)]
+        while heap:
+            d, u = heapq.heappop(heap)
+            if d > best[u]:
+                continue
+            if u == goal:
+                break
+            for v, w in adj.get(u, {}).items():
+                nd = d + w
+                if nd < best.get(v, 1e18):
+                    best[v] = nd
+                    parent[v] = u
+                    heapq.heappush(heap, (nd, v))
+        if goal not in parent:
+            return None
+        path = []
+        cur = goal
+        while cur is not None:
+            path.append(cur)
+            cur = parent[cur]
+        path.reverse()
+        return path
+
+    def _anchor_in(self, space, pos):
+        if pos in space["neighbors"] and space["neighbors"][pos]:
+            return pos
+        img = self.spaces["image"]
+        if pos in img["neighbors"]:
+            for cand in img["neighbors"][pos]:
+                if cand in space["neighbors"]:
+                    return cand
+        u = img["unit"][pos]
+        img_u = img["unit"]
+        best_pos = pos
+        best_sim = -2.0
+        for cand in space["present"]:
+            sim = sum(map(mul, u, img_u[cand]))
+            if sim > best_sim:
+                best_sim = sim
+                best_pos = cand
+        return best_pos
+
+    def _run_probe_mode(self, start, goal):
+        pm = self.PROBE_MODE
+        if pm == "only_ends":
+            return []
+
+        if pm.startswith("text_") or pm.startswith("hybrid_") or pm.startswith("all_") or pm.startswith("img_"):
+            if pm.startswith("text_"):
+                sp = self.spaces["text"]
+                rest = pm[len("text_"):]
+            elif pm.startswith("hybrid_"):
+                sp = self.spaces["hybrid"]
+                rest = pm[len("hybrid_"):]
+            elif pm.startswith("all_"):
+                sp = self.spaces["image"]
+                rest = pm[len("all_"):]
+            else:
+                sp = self.spaces["prompted"]
+                rest = pm[len("img_"):]
+
+            parts = rest.split("_")
+            if parts[0] == "thr":
+                kind = "thr"
+                k = float(parts[1])
+                directed = parts[2] == "dir"
+                mode = parts[3]
+            else:
+                kind = "knn"
+                k = int(parts[0][1:])
+                directed = parts[1] == "dir"
+                mode = parts[2]
+
+            s = self._anchor_in(sp, start)
+            g = self._anchor_in(sp, goal)
+            adj = self._build_adj_space(sp, k, directed, kind, mode)
+            path = self._bfs_generic(adj, s, g) if mode == "hop" else self._dijk_generic(adj, s, g)
+            if not path:
+                path = self._fallback_path(self._anchor(start), self._anchor(goal))
+            return path
+
+        sp = self.spaces["prompted"]
+        s = self._anchor(start)
+        g = self._anchor(goal)
+
+        if pm == "greedy_to_goal":
+            unit = sp["unit"]
+            u_goal = unit[g]
+            cur = s
+            visited = {cur}
+            path = [cur]
+            for _ in range(25):
+                if cur == g:
+                    break
+                nbrs = sp["neighbors"].get(cur, [])
+                if g in nbrs:
+                    path.append(g)
+                    break
+                best_n = None
+                best_sim = -2.0
+                for n in nbrs:
+                    if n not in visited:
+                        sim = sum(map(mul, unit[n], u_goal))
+                        if sim > best_sim:
+                            best_sim = sim
+                            best_n = n
+                if best_n is None:
+                    tail = self._fallback_path(cur, g)
+                    path.extend(tail[1:])
+                    break
+                visited.add(best_n)
+                path.append(best_n)
+                cur = best_n
+            return path
+
+        if pm.startswith("interp_"):
+            steps = int(pm.split("_")[1])
+            unit = sp["unit"]
+            u_s = unit[s]
+            u_g = unit[g]
+            seen = {start, goal}
+            path = []
+            sqrt = math.sqrt
+            for i in range(1, steps - 1):
+                t = i / float(steps - 1)
+                target = [(1.0 - t) * a + t * b for a, b in zip(u_s, u_g)]
+                tn = sqrt(sum(map(mul, target, target)))
+                if tn == 0:
+                    continue
+                inv_t = 1.0 / tn
+                target = [x * inv_t for x in target]
+                best_p = None
+                best_sim = -2.0
+                for cand in sp["present"]:
+                    if cand in seen:
+                        continue
+                    sim = sum(map(mul, target, unit[cand]))
+                    if sim > best_sim:
+                        best_sim = sim
+                        best_p = cand
+                if best_p is not None:
+                    seen.add(best_p)
+                    path.append(best_p)
+            return path
+
+        if pm == "mst_k30":
+            adj = self._build_adj_space(sp, self.GRAPH_K, False, "knn", "cos")
+            tree = {p: {} for p in sp["present"]}
+            in_tree = set()
+            for root in sp["present"]:
+                if root in in_tree:
+                    continue
+                in_tree.add(root)
+                heap = []
+                for v, w in adj[root].items():
+                    heapq.heappush(heap, (w, root, v))
+                while heap:
+                    w, u, v = heapq.heappop(heap)
+                    if v in in_tree:
+                        continue
+                    in_tree.add(v)
+                    tree[u][v] = 1.0
+                    tree[v][u] = 1.0
+                    for nv, nw in adj[v].items():
+                        if nv not in in_tree:
+                            heapq.heappush(heap, (nw, v, nv))
+            path = self._bfs_generic(tree, s, g)
+            return path if path else self._fallback_path(s, g)
+
+        return self._fallback_path(s, g)
+
     def _hypotheses(self, start, goal):
         agg = {}
         for (k, kind, directed), weight in self.HYPOTHESES.items():
@@ -885,6 +1174,11 @@ class RecommenderSystem:
         last = self._prompt(goal) if goal != start else ""
         if start == goal:
             return [first] if first else []
+
+        if self.PROBE_MODE != "off":
+            middle = [self._prompt(pos) for pos in self._run_probe_mode(start, goal)
+                      if pos != start and pos != goal]
+            return [p for p in [first] + middle + [last] if p]
 
         first_node = self._anchor(start)
         last_node = self._anchor(goal)
