@@ -103,8 +103,9 @@ class RecommenderSystem:
         (7, "hop", True): 0.01,
     }
     PROBE = None
-    TIE_SAMPLES = 12
-    MAX_EXTRA = 14
+    TIE_SAMPLES = 32
+    MAX_EXTRA = 28
+    ILS_RESTARTS = 4
     STOP_WORDS = {
         'the', 'a', 'an', 'and', 'or', 'but', 'in', 'on', 'at', 'to', 'for', 'of', 'by',
         'with', 'is', 'are', 'was', 'were', 'be', 'been', 'being', 'have', 'has', 'had',
@@ -121,6 +122,8 @@ class RecommenderSystem:
         self.names = []
         self.index = {}
         self.spaces = {}
+        self._p_nodes = []
+        self._p_local = {}
         self.uuids = None
         self.uuid_pos = {}
         self.prompt_cache = {}
@@ -130,14 +133,29 @@ class RecommenderSystem:
         self.vectors = {}
         self._prepare()
 
+    def _init_scratch(self):
+        m = len(self._p_nodes)
+        self._bfs_seen = [0] * m
+        self._bfs_level = [0] * m
+        self._bfs_ways = [0] * m
+        self._bfs_parents = [[] for _ in range(m)]
+        self._bfs_stamp = 0
+        self._dijk_seen = [0] * m
+        self._dijk_best = [0.0] * m
+        self._dijk_parent = [-1] * m
+        self._dijk_stamp = 0
+
     def _prepare(self):
         if self.vectors_path in SHARED:
             saved = SHARED[self.vectors_path]
             self.names = saved["names"]
             self.index = saved["index"]
             self.spaces = saved["spaces"]
+            self._p_nodes = saved["p_nodes"]
+            self._p_local = saved["p_local"]
             self.edge_cache = saved["edges"]
             self.ready = True
+            self._init_scratch()
             return
         self.preprocess()
         for k, kind, directed in self.HYPOTHESES:
@@ -151,8 +169,11 @@ class RecommenderSystem:
             "names": self.names,
             "index": self.index,
             "spaces": self.spaces,
+            "p_nodes": self._p_nodes,
+            "p_local": self._p_local,
             "edges": self.edge_cache,
         }
+        self._init_scratch()
 
     def preprocess(self):
         if self.ready:
@@ -188,13 +209,18 @@ class RecommenderSystem:
         self.vectors = {}
 
         self.spaces = {}
+        self._p_nodes = []
+        self._p_local = {}
         if image_unit:
             self.spaces["image"] = self._build_space(image_unit, 12345, 54321)
             if not any(has_text):
                 has_text = [True] * len(has_text)
             self.spaces["prompted"] = self._subspace(self.spaces["image"], has_text)
+            self._p_nodes = list(self.spaces["prompted"]["present"])
+            self._p_local = {g: i for i, g in enumerate(self._p_nodes)}
             self._build_graphs()
         self.ready = True
+        self._init_scratch()
 
     @staticmethod
     def _subspace(space, keep):
@@ -480,8 +506,10 @@ class RecommenderSystem:
         raw = cache.get(base_key)
         if raw is None:
             space = self.spaces["prompted"]
-            edge_dicts = [{} for _ in self.names]
+            p_local = self._p_local
+            edge_dicts = [{} for _ in range(len(self._p_nodes))]
             for pos in space["present"]:
+                lp = p_local[pos]
                 neighbors = space["neighbors"][pos]
                 sims = space["sims"][pos]
                 if kind == "knn":
@@ -495,9 +523,10 @@ class RecommenderSystem:
                     neighbors = neighbors[:keep]
                     sims = sims[:keep]
                 for other, sim in zip(neighbors, sims):
-                    edge_dicts[pos][other] = sim
-                    if not directed and pos not in edge_dicts[other]:
-                        edge_dicts[other][pos] = sim
+                    lo = p_local[other]
+                    edge_dicts[lp][lo] = sim
+                    if not directed and lp not in edge_dicts[lo]:
+                        edge_dicts[lo][lp] = sim
             raw = [list(e.items()) for e in edge_dicts]
             cache[base_key] = raw
 
@@ -517,83 +546,121 @@ class RecommenderSystem:
             start, goal, samples, k + (7 if directed else 0),
         )
 
-    def _hop_paths_in(self, edges, start, goal, samples, salt):
-        if start == goal:
-            return [(start,)]
-        n = len(edges)
-        level_of = [-1] * n
-        level_of[start] = 0
-        parents = [[] for _ in range(n)]
-        level = [start]
+    def _hop_paths_in(self, edges, g_start, g_goal, samples, salt):
+        p_local = self._p_local
+        s = p_local.get(g_start)
+        g = p_local.get(g_goal)
+        if s is None or g is None:
+            return []
+        if s == g:
+            return [(g_start,)]
+
+        seen = self._bfs_seen
+        level_of = self._bfs_level
+        ways = self._bfs_ways
+        parents = self._bfs_parents
+        stamp = self._bfs_stamp + 1
+        self._bfs_stamp = stamp
+
+        seen[s] = stamp
+        level_of[s] = 0
+        ways[s] = 1
+        parents[s] = []
+        level = [s]
         depth = 0
         found = False
         while level and not found:
             depth += 1
             following = []
             for node in level:
+                wn = ways[node]
                 for other in edges[node]:
-                    lv = level_of[other]
-                    if lv == -1:
+                    if seen[other] != stamp:
+                        seen[other] = stamp
                         level_of[other] = depth
+                        ways[other] = wn
                         parents[other] = [node]
                         following.append(other)
-                        if other == goal:
+                        if other == g:
                             found = True
-                    elif lv == depth:
+                    elif level_of[other] == depth:
+                        ways[other] += wn
                         parents[other].append(node)
             level = following
         if not found:
             return []
 
-        rng = random.Random(1000 * salt + start)
+        p_nodes = self._p_nodes
+        rng = random.Random(1000 * salt + g_start)
         randrange = rng.randrange
         paths = []
-        seen_paths = set()
         for i in range(samples):
-            path = [goal]
-            node = goal
-            while node != start:
+            path = [p_nodes[g]]
+            node = g
+            while node != s:
                 options = parents[node]
-                node = options[0] if (i == 0 or len(options) == 1) else options[randrange(len(options))]
-                path.append(node)
+                if i == 0 or len(options) == 1:
+                    node = options[0]
+                else:
+                    r = randrange(ways[node])
+                    picked = options[-1]
+                    for u in options:
+                        wu = ways[u]
+                        if r < wu:
+                            picked = u
+                            break
+                        r -= wu
+                    node = picked
+                path.append(p_nodes[node])
             path.reverse()
-            tp = tuple(path)
-            if tp not in seen_paths:
-                seen_paths.add(tp)
-                paths.append(tp)
+            paths.append(tuple(path))
         return paths
 
     def _weighted_path(self, k, directed, start, goal, mode="cos"):
         return self._weighted_in(self._out_edges(k, directed, "knn", mode), start, goal)
 
-    def _weighted_in(self, edges, start, goal):
-        if start == goal:
-            return (start,)
-        n = len(edges)
-        best = [1e18] * n
-        parent = [-1] * n
-        best[start] = 0.0
-        heap = [(0.0, start)]
+    def _weighted_in(self, edges, g_start, g_goal):
+        p_local = self._p_local
+        s = p_local.get(g_start)
+        g = p_local.get(g_goal)
+        if s is None or g is None:
+            return None
+        if s == g:
+            return (g_start,)
+
+        seen = self._dijk_seen
+        best = self._dijk_best
+        parent = self._dijk_parent
+        stamp = self._dijk_stamp + 1
+        self._dijk_stamp = stamp
+
+        seen[s] = stamp
+        best[s] = 0.0
+        parent[s] = -1
+        heap = [(0.0, s)]
         heappop = heapq.heappop
         heappush = heapq.heappush
         while heap:
             distance, node = heappop(heap)
             if distance > best[node]:
                 continue
-            if node == goal:
+            if node == g:
                 break
             for other, w in edges[node]:
                 new_d = distance + w
-                if new_d < best[other]:
+                if seen[other] != stamp or new_d < best[other]:
+                    seen[other] = stamp
                     best[other] = new_d
                     parent[other] = node
                     heappush(heap, (new_d, other))
-        if parent[goal] == -1:
+        if seen[g] != stamp:
             return None
+
+        p_nodes = self._p_nodes
         path = []
-        node = goal
+        node = g
         while node != -1:
-            path.append(node)
+            path.append(p_nodes[node])
             node = parent[node]
         path.reverse()
         return tuple(path)
@@ -630,147 +697,184 @@ class RecommenderSystem:
 
     def _anchor(self, pos):
         space = self.spaces["prompted"]
-        if space["neighbors"].get(pos):
+        if pos in self._p_local and space["neighbors"].get(pos):
             return pos
         best = self._nearest(space, pos, 1, self.GRAPH_NPROBE, self.GRAPH_POOL)
         return best[0][1] if best else pos
 
     def _choose(self, first, last, candidates, truths):
-        current = {}
+        total = sum(w for w, _ in truths)
+        word_id = {}
+        req_w = []
+        for wt, t in truths:
+            wn = wt / (total * len(t))
+            for word, req in t.items():
+                wid = word_id.get(word)
+                if wid is None:
+                    wid = len(req_w)
+                    word_id[word] = wid
+                    req_w.append({req: wn})
+                else:
+                    rw = req_w[wid]
+                    rw[req] = rw.get(req, 0.0) + wn
+
+        num_w = len(req_w)
+        base_current = [0] * num_w
         for words in (first, last):
             for word, times in words.items():
-                current[word] = current.get(word, 0) + times
+                wid = word_id.get(word)
+                if wid is not None:
+                    base_current[wid] += times
 
-        total = sum(w for w, _ in truths)
-        weights_norm = [w / (total * len(t)) for w, t in truths]
-        word_in_truths = {}
-        for ti, (_, t) in enumerate(truths):
-            for word, req in t.items():
-                lst = word_in_truths.get(word)
-                if lst is None:
-                    word_in_truths[word] = [(ti, req)]
-                else:
-                    lst.append((ti, req))
-
-        cand_items = {}
+        cands = []
+        cand_items = []
+        wid_to_cands = [[] for _ in range(num_w)]
         for pos, wc in candidates.items():
             items = []
             for word, times in wc.items():
-                targets = word_in_truths.get(word)
-                if targets is not None:
-                    items.append((word, times, targets))
+                wid = word_id.get(word)
+                if wid is not None:
+                    items.append((wid, times, req_w[wid]))
             if items:
-                cand_items[pos] = items
+                ci = len(cands)
+                cands.append(pos)
+                cand_items.append(items)
+                for wid, _, _ in items:
+                    wid_to_cands[wid].append(ci)
 
-        def add_gain(pos):
-            gain = 0.0
-            for word, times, targets in cand_items[pos]:
-                cur = current.get(word, 0)
-                nxt = cur + times
-                for ti, req in targets:
-                    if nxt == req:
-                        gain += weights_norm[ti]
-                    elif cur == req:
-                        gain -= weights_norm[ti]
-            return gain
+        num_c = len(cands)
+        if num_c == 0:
+            return []
 
-        def rem_gain(pos):
-            gain = 0.0
-            for word, times, targets in cand_items[pos]:
-                cur = current.get(word, 0)
-                nxt = cur - times
-                for ti, req in targets:
-                    if nxt == req:
-                        gain += weights_norm[ti]
-                    elif cur == req:
-                        gain -= weights_norm[ti]
-            return gain
+        max_extra = min(self.MAX_EXTRA, num_c)
+        current = list(base_current)
+
+        def eval_delta(ci, sign):
+            g = 0.0
+            for wid, times, rw in cand_items[ci]:
+                c = current[wid]
+                g += rw.get(c + sign * times, 0.0) - rw.get(c, 0.0)
+            return g
+
+        def apply_cand(ci, sign):
+            for wid, times, _ in cand_items[ci]:
+                current[wid] += sign * times
+
+        def calc_score():
+            return sum(req_w[wid].get(current[wid], 0.0) for wid in range(num_w))
+
+        def greedy_fill(chosen, chosen_set):
+            while len(chosen) < max_extra:
+                best_ci = -1
+                best_g = 1e-12
+                for ci in range(num_c):
+                    if ci not in chosen_set:
+                        g = eval_delta(ci, 1)
+                        if g > best_g:
+                            best_g = g
+                            best_ci = ci
+                if best_ci == -1:
+                    break
+                chosen.append(best_ci)
+                chosen_set.add(best_ci)
+                apply_cand(best_ci, 1)
+
+        def local_search(chosen, chosen_set):
+            for _ in range(15):
+                improved = False
+
+                best_rem = -1
+                best_rem_g = 1e-12
+                for ci in chosen:
+                    rg = eval_delta(ci, -1)
+                    if rg > best_rem_g:
+                        best_rem_g = rg
+                        best_rem = ci
+                if best_rem != -1:
+                    chosen.remove(best_rem)
+                    chosen_set.remove(best_rem)
+                    apply_cand(best_rem, -1)
+                    improved = True
+
+                unchosen = [cj for cj in range(num_c) if cj not in chosen_set]
+                if unchosen and chosen:
+                    base_add = {cj: eval_delta(cj, 1) for cj in unchosen}
+                    order = sorted(unchosen, key=base_add.__getitem__, reverse=True)
+                    best_swap = None
+                    best_swap_g = 1e-12
+                    for ci in chosen:
+                        rg = eval_delta(ci, -1)
+                        apply_cand(ci, -1)
+                        affected = set()
+                        for wid, _, _ in cand_items[ci]:
+                            for cj in wid_to_cands[wid]:
+                                if cj not in chosen_set:
+                                    affected.add(cj)
+                        best_cj = -1
+                        best_aj = -1e18
+                        for cj in order:
+                            if cj not in affected:
+                                best_cj = cj
+                                best_aj = base_add[cj]
+                                break
+                        for cj in affected:
+                            aj = eval_delta(cj, 1)
+                            if aj > best_aj:
+                                best_aj = aj
+                                best_cj = cj
+                        apply_cand(ci, 1)
+                        if best_cj != -1:
+                            gain = rg + best_aj
+                            if gain > best_swap_g:
+                                best_swap_g = gain
+                                best_swap = (ci, best_cj)
+                    if best_swap is not None:
+                        ci_out, cj_in = best_swap
+                        chosen.remove(ci_out)
+                        chosen_set.remove(ci_out)
+                        apply_cand(ci_out, -1)
+                        chosen.append(cj_in)
+                        chosen_set.add(cj_in)
+                        apply_cand(cj_in, 1)
+                        improved = True
+
+                before_len = len(chosen)
+                greedy_fill(chosen, chosen_set)
+                if len(chosen) > before_len:
+                    improved = True
+
+                if not improved:
+                    break
 
         chosen = []
         chosen_set = set()
-        while len(chosen) < self.MAX_EXTRA:
-            best_pos = None
-            best_gain = 1e-9
-            for pos in cand_items:
-                if pos in chosen_set:
-                    continue
-                gain = add_gain(pos)
-                if gain > best_gain:
-                    best_gain = gain
-                    best_pos = pos
-            if best_pos is None:
+        greedy_fill(chosen, chosen_set)
+        local_search(chosen, chosen_set)
+        best_chosen = list(chosen)
+        best_score = calc_score()
+
+        rng = random.Random(42)
+        for _ in range(self.ILS_RESTARTS):
+            if len(best_chosen) < 2:
                 break
-            chosen.append(best_pos)
-            chosen_set.add(best_pos)
-            for word, times, _ in cand_items[best_pos]:
-                current[word] = current.get(word, 0) + times
+            current = list(base_current)
+            chosen = list(best_chosen)
+            for ci in chosen:
+                apply_cand(ci, 1)
+            chosen_set = set(chosen)
+            drop_n = min(len(chosen), rng.randint(2, min(6, len(chosen))))
+            for ci in rng.sample(chosen, drop_n):
+                chosen.remove(ci)
+                chosen_set.remove(ci)
+                apply_cand(ci, -1)
+            greedy_fill(chosen, chosen_set)
+            local_search(chosen, chosen_set)
+            score = calc_score()
+            if score > best_score + 1e-12:
+                best_score = score
+                best_chosen = list(chosen)
 
-        for _ in range(3):
-            improved = False
-            best_rem = None
-            best_rem_gain = 1e-9
-            for pos in chosen:
-                rg = rem_gain(pos)
-                if rg > best_rem_gain:
-                    best_rem_gain = rg
-                    best_rem = pos
-            if best_rem is not None:
-                chosen.remove(best_rem)
-                chosen_set.remove(best_rem)
-                for word, times, _ in cand_items[best_rem]:
-                    current[word] -= times
-                improved = True
-
-            best_swap = None
-            best_swap_gain = 1e-9
-            for p_out in chosen:
-                rg = rem_gain(p_out)
-                items_out = cand_items[p_out]
-                for word, times, _ in items_out:
-                    current[word] -= times
-                for p_in in cand_items:
-                    if p_in in chosen_set:
-                        continue
-                    gain = rg + add_gain(p_in)
-                    if gain > best_swap_gain:
-                        best_swap_gain = gain
-                        best_swap = (p_out, p_in)
-                for word, times, _ in items_out:
-                    current[word] += times
-            if best_swap is not None:
-                p_out, p_in = best_swap
-                chosen.remove(p_out)
-                chosen_set.remove(p_out)
-                for word, times, _ in cand_items[p_out]:
-                    current[word] -= times
-                chosen.append(p_in)
-                chosen_set.add(p_in)
-                for word, times, _ in cand_items[p_in]:
-                    current[word] = current.get(word, 0) + times
-                improved = True
-
-            while len(chosen) < self.MAX_EXTRA:
-                best_pos = None
-                best_gain = 1e-9
-                for pos in cand_items:
-                    if pos in chosen_set:
-                        continue
-                    gain = add_gain(pos)
-                    if gain > best_gain:
-                        best_gain = gain
-                        best_pos = pos
-                if best_pos is None:
-                    break
-                chosen.append(best_pos)
-                chosen_set.add(best_pos)
-                for word, times, _ in cand_items[best_pos]:
-                    current[word] = current.get(word, 0) + times
-                improved = True
-
-            if not improved:
-                break
-
-        return chosen
+        return [cands[ci] for ci in best_chosen]
 
     def find_transition_prompts(self, uuid_1: str, uuid_2: str) -> list:
         start, _ = self._find(uuid_1)
@@ -793,7 +897,7 @@ class RecommenderSystem:
         if not paths:
             paths = [(1.0, self._fallback_path(first_node, last_node))]
 
-        truths = []
+        truth_map = {}
         candidates = {}
         for weight, path in paths:
             truth = {}
@@ -806,8 +910,10 @@ class RecommenderSystem:
                 if pos != start and pos != goal and pos not in candidates:
                     candidates[pos] = wc
             if truth:
-                truths.append((weight, truth))
+                key = tuple(sorted(truth.items()))
+                truth_map[key] = truth_map.get(key, 0.0) + weight
 
+        truths = [(w, dict(k)) for k, w in truth_map.items()]
         middle = []
         if truths:
             first_words = self._word_counts(start)
