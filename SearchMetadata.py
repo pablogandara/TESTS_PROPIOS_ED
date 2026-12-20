@@ -5,6 +5,9 @@ SearchMetadata.py : ** REQUIRED ** El vostre codi de la classe SearchMetadata.
 
 from bisect import bisect_right
 
+_BYTE_BITS = tuple(tuple(i for i in range(8) if (b >> i) & 1) for b in range(256))
+_HAS_BIT_COUNT = hasattr(int, "bit_count")
+
 
 class SearchMetadata:
     def __init__(self, image_data):
@@ -70,47 +73,64 @@ class SearchMetadata:
         n_sub = len(sub)
         exact_mask = 0
 
-        if n_sub >= 3:
+        if n_sub == 1:
+            exact_mask = data._p_uni.get(sub, 0) & active
+        elif n_sub == 2:
+            exact_mask = data._p_bi.get(sub, 0) & active
+        elif n_sub == 3:
+            exact_mask = data._p_tri.get(sub, 0) & active
+        else:
             tri = data._p_tri
-            m = None
-            for i in range(0, n_sub - 2, 2):
+            masks = []
+            for i in range(n_sub - 2):
                 bm = tri.get(sub[i:i + 3])
                 if not bm:
-                    m = 0
+                    masks = None
                     break
-                m = bm if m is None else (m & bm)
-                if not m:
-                    break
-            if m:
-                bm = tri.get(sub[-3:])
-                m = (m & bm) if bm else 0
+                masks.append(bm)
+            if masks is None:
+                m = 0
+            else:
+                masks = list(set(masks))
+                if _HAS_BIT_COUNT:
+                    masks.sort(key=int.bit_count)
+                m = masks[0]
+                for bm in masks[1:]:
+                    m &= bm
+                    if not m:
+                        break
             if m:
                 m &= active
             if m:
-                if n_sub == 3:
-                    exact_mask = m
-                else:
-                    cur = m
-                    while cur:
-                        lsb = cur & -cur
-                        pos = lsb.bit_length() - 1
-                        cur ^= lsb
-                        if sub in vals[pos]:
-                            exact_mask |= lsb
-        else:
-            for pos in data._p_non_none:
-                if ((active >> pos) & 1) and (sub in vals[pos]):
-                    exact_mask |= (1 << pos)
+                cur = m
+                while cur:
+                    lsb = cur & -cur
+                    pos = lsb.bit_length() - 1
+                    cur ^= lsb
+                    if sub in vals[pos]:
+                        exact_mask |= lsb
 
         if sub in "None":
             exact_mask |= (none_mask & active)
 
         res = []
-        cur = exact_mask
-        while cur:
-            lsb = cur & -cur
-            res.append(uuids[lsb.bit_length() - 1])
-            cur ^= lsb
+        if exact_mask:
+            append = res.append
+            if _HAS_BIT_COUNT and exact_mask.bit_count() >= 400:
+                raw = exact_mask.to_bytes((len(uuids) + 7) >> 3, "little")
+                byte_bits = _BYTE_BITS
+                off = 0
+                for b in raw:
+                    if b:
+                        for k in byte_bits[b]:
+                            append(uuids[off + k])
+                    off += 8
+            else:
+                cur = exact_mask
+                while cur:
+                    lsb = cur & -cur
+                    append(uuids[lsb.bit_length() - 1])
+                    cur ^= lsb
 
         self._p_qcache[sub] = res
         return list(res)
