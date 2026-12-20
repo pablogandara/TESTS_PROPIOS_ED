@@ -76,6 +76,14 @@ class ImageData:
     def __init__(self):
         self._images = {}
         self._version = 0
+        self._p_uuids = []
+        self._p_vals = []
+        self._p_tri = {}
+        self._p_non_none = []
+        self._p_active = 0
+        self._p_none_mask = 0
+        self._p_loaded_count = 0
+        self._p_dirty = False
 
     @staticmethod
     def _empty_record(file: str) -> dict:
@@ -87,6 +95,20 @@ class ImageData:
         record["loaded"] = False
         return record
 
+    def _index_prompt_record(self, pos: int, prompt: str) -> None:
+        bit = 1 << pos
+        self._p_active |= bit
+        if prompt == "None":
+            self._p_none_mask |= bit
+            return
+        self._p_vals[pos] = prompt
+        self._p_non_none.append(pos)
+        tri = self._p_tri
+        for i in range(len(prompt) - 2):
+            g = prompt[i:i + 3]
+            prev = tri.get(g)
+            tri[g] = bit if prev is None else (prev | bit)
+
     def add_image(self, uuid: str, file: str) -> None:
         if not uuid or not isinstance(uuid, str) or not file or not isinstance(file, str):
             return
@@ -94,12 +116,20 @@ class ImageData:
             return
         record = self._empty_record(file)
         record["path"] = self._find_path(file)
+        pos = len(self._p_uuids)
+        self._p_uuids.append(uuid)
+        self._p_vals.append(None)
+        record["pos"] = pos
         self._images[uuid] = record
         self._version += 1
 
     def remove_image(self, uuid: str) -> None:
-        if self._images.pop(uuid, None) is not None:
+        record = self._images.pop(uuid, None)
+        if record is not None:
             self._version += 1
+            self._p_active &= ~(1 << record["pos"])
+            if record["loaded"]:
+                self._p_loaded_count -= 1
 
     @staticmethod
     def _candidate_paths(file: str):
@@ -128,7 +158,10 @@ class ImageData:
         record = self._images.get(uuid)
         if record is None:
             return
+        was_loaded = record["loaded"]
+        pos = record["pos"]
         fresh = self._empty_record(record["file"])
+        fresh["pos"] = pos
         candidates = self._candidate_paths(record["file"])
         if record["path"] is not None:
             candidates = [record["path"]] + list(candidates)
@@ -144,6 +177,11 @@ class ImageData:
             print("ERROR: Arxiu {} no trobat".format(record["file"]))
             fresh["loaded"] = True
             record.update(fresh)
+            if was_loaded:
+                self._p_dirty = True
+            else:
+                self._p_loaded_count += 1
+                self._index_prompt_record(pos, "None")
             self._version += 1
             raise FileNotFoundError(record["file"])
         if result is not None:
@@ -154,6 +192,11 @@ class ImageData:
                     fresh[field] = value
         fresh["loaded"] = True
         record.update(fresh)
+        if was_loaded:
+            self._p_dirty = True
+        else:
+            self._p_loaded_count += 1
+            self._index_prompt_record(pos, fresh["prompt"])
         self._version += 1
 
     def _record(self, uuid: str):
